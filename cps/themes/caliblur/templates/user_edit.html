@@ -134,6 +134,18 @@
       <label for="kobo_only_shelves_sync">{{_('Sync only books in selected shelves with Kobo')}}</label>
     </div>
     {% endif %}
+    {% if profile %}
+    <div class="form-group">
+      <input type="checkbox" name="mirror_calibre_tags" id="mirror_calibre_tags"
+             {% if content.mirror_calibre_tags %}checked{% endif %}>
+      <label for="mirror_calibre_tags">{{_('Mirror Calibre tags to shelves')}}</label>
+    </div>
+    {% if content.mirror_calibre_tags %}
+    <button type="submit" class="btn btn-outline-secondary" formaction="{{ url_for('shelf.refresh_tags') }}">
+      {{_('Refresh tag shelves now')}}
+    </button>
+    {% endif %}
+    {% endif %}
     </div>
     </div>
     {% if ( current_user and current_user.role_admin() and not new_user ) and not simple %}

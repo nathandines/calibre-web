@@ -57,6 +57,7 @@ from .kobo_sync_status import remove_synced_book
 from .render_template import render_title_template
 from .kobo_sync_status import change_archived_books
 from .services.worker import WorkerThread
+from .tasks.tag_shelves import queue_tag_shelf_refresh
 from .tasks_status import render_task_status
 from .usermanagement import user_login_required
 from .string_helper import strip_whitespaces
@@ -1575,6 +1576,7 @@ def change_profile(kobo_support, local_oauth_check, oauth_status, translations, 
         current_user.random_books = 1 if to_save.get("show_random") == "on" else 0
         current_user.default_language = to_save.get("default_language", "all")
         current_user.locale = to_save.get("locale", "en")
+        current_user.mirror_calibre_tags = to_save.get("mirror_calibre_tags") == "on"
         old_state = current_user.kobo_only_shelves_sync
         # 1 -> 0: nothing has to be done
         # 0 -> 1: all synced books have to be added to archived books, + currently synced shelves which
@@ -1607,6 +1609,8 @@ def change_profile(kobo_support, local_oauth_check, oauth_status, translations, 
 
     try:
         ub.session.commit()
+        if current_user.mirror_calibre_tags:
+            queue_tag_shelf_refresh()
         flash(_("Success! Profile Updated"), category="success")
         log.debug("Profile updated")
     except IntegrityError:

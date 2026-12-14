@@ -40,7 +40,7 @@ except ImportError as e:
     except ImportError as e:
         OAuthConsumerMixin = BaseException
         oauth_support = False
-from sqlalchemy import create_engine, exc, exists, event, text
+from sqlalchemy import create_engine, exc, exists, event, inspect, text
 from sqlalchemy import Column, ForeignKey
 from sqlalchemy import String, Integer, SmallInteger, Boolean, DateTime, Float, JSON
 from sqlalchemy.orm.attributes import flag_modified
@@ -257,6 +257,7 @@ class User(UserBase, Base):
     remote_auth_token = relationship('RemoteAuthToken', backref='user', lazy='dynamic')
     view_settings = Column(JSON, default={})
     kobo_only_shelves_sync = Column(Integer, default=0)
+    mirror_calibre_tags = Column(Boolean, nullable=False, default=False, server_default="0")
 
 
 if oauth_support:
@@ -368,12 +369,19 @@ class Shelf(Base):
     is_public = Column(Integer, default=0)
     user_id = Column(Integer, ForeignKey('user.id'))
     kobo_sync = Column(Boolean, default=False)
+    calibre_tag_id = Column(Integer)
+    calibre_tag_library = Column(String)
+    calibre_tag_kobo_added = Column(DateTime)
     books = relationship("BookShelf", backref="ub_shelf", cascade="all, delete-orphan", lazy="dynamic")
     created = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     last_modified = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     def __repr__(self):
         return '<Shelf %d:%r>' % (self.id, self.name)
+
+    @property
+    def is_tag_shelf(self):
+        return self.calibre_tag_id is not None
 
 
 # Baseclass representing Relationship between books and Shelfs in Calibre-Web in app.db (N:M)
@@ -614,6 +622,20 @@ def migrate_remote_auth_token_table(engine, _session):
             conn.execute(text("ALTER TABLE remote_auth_token ADD column 'request_user_agent' String"))
             trans.commit()
 
+def migrate_tag_shelves(engine):
+    with engine.begin() as connection:
+        schema = inspect(connection)
+        users = {column["name"] for column in schema.get_columns("user")}
+        shelves = {column["name"] for column in schema.get_columns("shelf")}
+        if "mirror_calibre_tags" not in users:
+            connection.execute(text("ALTER TABLE user ADD COLUMN mirror_calibre_tags BOOLEAN NOT NULL DEFAULT 0"))
+        if "calibre_tag_id" not in shelves:
+            connection.execute(text("ALTER TABLE shelf ADD COLUMN calibre_tag_id INTEGER"))
+        if "calibre_tag_library" not in shelves:
+            connection.execute(text("ALTER TABLE shelf ADD COLUMN calibre_tag_library VARCHAR"))
+        if "calibre_tag_kobo_added" not in shelves:
+            connection.execute(text("ALTER TABLE shelf ADD COLUMN calibre_tag_kobo_added DATETIME"))
+
 
 # Migrate database to current version, has to be updated after every database change. Currently, migration from
 # maybe 4/5 versions back to current should work.
@@ -624,6 +646,7 @@ def migrate_Database(_session):
     migrate_registration_table(engine, _session)
     migrate_user_session_table(engine, _session)
     migrate_remote_auth_token_table(engine, _session)
+    migrate_tag_shelves(engine)
 
 
 def clean_database(_session):

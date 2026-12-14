@@ -296,7 +296,7 @@
                                 </button>
                                 <ul id="add-to-shelves" class="dropdown-menu" aria-labelledby="add-to-shelf">
                                     {% for shelf in g.shelves_access %}
-                                        {% if not shelf.id in books_shelfs and ( not shelf.is_public or current_user.role_edit_shelfs() ) %}
+                                        {% if not shelf.is_tag_shelf and not shelf.id in books_shelfs and ( not shelf.is_public or current_user.role_edit_shelfs() ) %}
                                             <li>
                                                 <a class="dropdown-item" href="#" data-href="{{ url_for('shelf.add_to_shelf', book_id=entry.id, shelf_id=shelf.id) }}"
                                                    data-remove-href="{{ url_for('shelf.remove_from_shelf', book_id=entry.id, shelf_id=shelf.id) }}"
@@ -314,7 +314,9 @@
                                  aria-label="Remove from shelves">
                                 {% if books_shelfs %}
                                     {% for shelf in g.shelves_access %}
-                                        {% if shelf.id in books_shelfs %}
+                                        {% if shelf.id in books_shelfs and shelf.is_tag_shelf %}
+                                            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('shelf.show_shelf', shelf_id=shelf.id) }}">{{ shelf.name }}</a>
+                                        {% elif shelf.id in books_shelfs %}
                                             <a data-href="{{ url_for('shelf.remove_from_shelf', book_id=entry.id, shelf_id=shelf.id) }}"
                                                data-add-href="{{ url_for('shelf.add_to_shelf', book_id=entry.id, shelf_id=shelf.id) }}"
                                                class="btn btn-sm btn-outline-secondary" role="button"

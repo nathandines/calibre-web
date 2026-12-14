@@ -20,6 +20,7 @@ from flask_babel import lazy_gettext as N_
 
 from cps import config, logger, db, ub, app
 from cps.services.worker import CalibreTask
+from cps.tasks.tag_shelves import queue_tag_shelf_refresh
 
 
 class TaskReconnectDatabase(CalibreTask):
@@ -32,6 +33,7 @@ class TaskReconnectDatabase(CalibreTask):
         with app.app_context():
             calibre_db = db.CalibreDB(app)
             calibre_db.reconnect_db(config, ub.app_DB_path)
+        queue_tag_shelf_refresh()
         # self.calibre_db.session.close()
         self._handleSuccess()
 

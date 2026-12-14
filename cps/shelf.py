@@ -31,6 +31,7 @@ from sqlalchemy.sql.expression import func, true
 
 from . import calibre_db, config, db, logger, ub
 from .render_template import render_title_template
+from .tasks.tag_shelves import queue_tag_shelf_refresh
 from .usermanagement import login_required_if_no_ano, user_login_required
 
 log = logger.create()
@@ -262,11 +263,21 @@ def create_shelf():
     return create_edit_shelf(shelf, page_title=_("Create a Shelf"), page="shelfcreate")
 
 
+@shelf.route("/shelf/refresh-tags", methods=["POST"])
+@user_login_required
+def refresh_tags():
+    if not current_user.mirror_calibre_tags:
+        abort(403)
+    queue_tag_shelf_refresh()
+    flash(_("Refreshing shelves from Calibre tags"), category="success")
+    return redirect(url_for("web.profile"))
+
+
 @shelf.route("/shelf/edit/<int:shelf_id>", methods=["GET", "POST"])
 @user_login_required
 def edit_shelf(shelf_id):
     shelf = ub.session.query(ub.Shelf).filter(ub.Shelf.id == shelf_id).first()
-    if not check_shelf_edit_permissions(shelf):
+    if not check_shelf_edit_permissions(shelf, allow_tag_shelf=True):
         flash(_("Sorry you are not allowed to edit this shelf"), category="error")
         return redirect(url_for('web.index'))
     return create_edit_shelf(shelf, page_title=_("Edit a shelf"), page="shelfedit", shelf_id=shelf_id)
@@ -307,6 +318,8 @@ def show_shelf(shelf_id, sort_param, page):
 def order_shelf(shelf_id):
     shelf = ub.session.query(ub.Shelf).filter(ub.Shelf.id == shelf_id).first()
     if shelf and check_shelf_view_permissions(shelf):
+        if shelf.is_tag_shelf:
+            abort(403)
         if request.method == "POST":
             if not check_shelf_edit_permissions(shelf):
                 flash(_("Sorry you are not allowed to edit this shelf"), category="error")
@@ -339,7 +352,9 @@ def order_shelf(shelf_id):
         abort(404)
 
 
-def check_shelf_edit_permissions(cur_shelf):
+def check_shelf_edit_permissions(cur_shelf, allow_tag_shelf=False):
+    if cur_shelf is None or (cur_shelf.is_tag_shelf and not allow_tag_shelf):
+        return False
     if not cur_shelf.is_public and not cur_shelf.user_id == int(current_user.id):
         log.error("User {} not allowed to edit shelf: {}".format(current_user.id, cur_shelf.name))
         return False
@@ -367,6 +382,10 @@ def create_edit_shelf(shelf, page_title, page, shelf_id=False):
     # calibre_db.session.query(ub.Shelf).filter(ub.Shelf.user_id == current_user.id).filter(ub.Shelf.kobo_sync).count()
     if request.method == "POST":
         to_save = request.form.to_dict()
+        if shelf.is_tag_shelf:
+            if config.config_kobo_sync:
+                set_tag_shelf_kobo_sync(shelf, to_save.get("kobo_sync") == "on")
+            return redirect(url_for("shelf.show_shelf", shelf_id=shelf.id))
         if not current_user.role_edit_shelfs() and to_save.get("is_public") == "on":
             flash(_("Sorry you are not allowed to create a public shelf"), category="error")
             return redirect(url_for('web.index'))
@@ -409,6 +428,21 @@ def create_edit_shelf(shelf, page_title, page, shelf_id=False):
                                  page=page,
                                  kobo_sync_enabled=config.config_kobo_sync,
                                  sync_only_selected_shelves=sync_only_selected_shelves)
+
+
+def set_tag_shelf_kobo_sync(shelf, enabled):
+    if shelf.kobo_sync == enabled:
+        return
+    now = datetime.now(timezone.utc)
+    shelf.kobo_sync = enabled
+    shelf.last_modified = now
+    if enabled:
+        shelf.calibre_tag_kobo_added = now
+        ub.session.query(ub.ShelfArchive).filter_by(user_id=shelf.user_id, uuid=shelf.uuid).delete()
+    else:
+        shelf.calibre_tag_kobo_added = None
+        ub.session.add(ub.ShelfArchive(user_id=shelf.user_id, uuid=shelf.uuid))
+    ub.session_commit()
 
 
 def check_shelf_is_unique(title, is_public, shelf_id=False):
