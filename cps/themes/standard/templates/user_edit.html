@@ -161,6 +161,14 @@
             <input class="form-check-input" type="checkbox" name="kobo_only_shelves_sync" id="kobo_only_shelves_sync" {% if content.kobo_only_shelves_sync %}checked{% endif %}>
             <label class="form-check-label" for="kobo_only_shelves_sync">{{_('Sync only books in selected shelves with Kobo')}}</label>
           </div>
+          {% if profile %}
+          <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" name="kobo_export_tag_shelves" id="kobo_export_tag_shelves"
+                   {% if content.kobo_export_tag_shelves %}checked{% endif %}>
+            <label class="form-check-label" for="kobo_export_tag_shelves">{{_('Include generated tag shelves in Kobo Collections')}}</label>
+            <small class="form-text text-muted">{{_('Only applies when syncing the full library.')}}</small>
+          </div>
+          {% endif %}
           {% endif %}
           {% if profile %}
           <div class="form-check mb-2">

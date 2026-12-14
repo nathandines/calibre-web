@@ -258,6 +258,7 @@ class User(UserBase, Base):
     view_settings = Column(JSON, default={})
     kobo_only_shelves_sync = Column(Integer, default=0)
     mirror_calibre_tags = Column(Boolean, nullable=False, default=False, server_default="0")
+    kobo_export_tag_shelves = Column(Boolean, nullable=False, default=False, server_default="0")
 
 
 if oauth_support:
@@ -629,6 +630,8 @@ def migrate_tag_shelves(engine):
         shelves = {column["name"] for column in schema.get_columns("shelf")}
         if "mirror_calibre_tags" not in users:
             connection.execute(text("ALTER TABLE user ADD COLUMN mirror_calibre_tags BOOLEAN NOT NULL DEFAULT 0"))
+        if "kobo_export_tag_shelves" not in users:
+            connection.execute(text("ALTER TABLE user ADD COLUMN kobo_export_tag_shelves BOOLEAN NOT NULL DEFAULT 0"))
         if "calibre_tag_id" not in shelves:
             connection.execute(text("ALTER TABLE shelf ADD COLUMN calibre_tag_id INTEGER"))
         if "calibre_tag_library" not in shelves:

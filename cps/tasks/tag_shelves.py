@@ -114,7 +114,7 @@ def align_tag_shelves(settings, user_id, library_id, names, books):
         elif shelf.calibre_tag_library == library_id and shelf.calibre_tag_id in names:
             shelves[shelf.calibre_tag_id] = shelf
         else:
-            if shelf.kobo_sync:
+            if shelf.calibre_tag_kobo_added is not None:
                 settings.add(ub.ShelfArchive(uuid=shelf.uuid, user_id=user_id))
             settings.delete(shelf)
 

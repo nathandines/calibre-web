@@ -68,7 +68,7 @@ class TagShelfTest(unittest.TestCase):
         ub.session.query(ub.Shelf).delete()
         ub.session.query(ub.ShelfArchive).delete()
         ub.session.query(ub.ArchivedBook).delete()
-        ub.session.query(ub.User).update({ub.User.mirror_calibre_tags: False})
+        ub.session.query(ub.User).update({ub.User.mirror_calibre_tags: False, ub.User.kobo_export_tag_shelves: False})
         ub.session.commit()
 
     def enable(self, *users):
@@ -215,3 +215,62 @@ class TagShelfTest(unittest.TestCase):
             result = []
             sync_shelves(SyncToken(tags_last_modified=cursor), result)
             self.assertEqual(result[0]["DeletedTag"]["Tag"]["Id"], shelf.uuid)
+
+    def test_bulk_kobo_export_only_applies_to_full_sync(self):
+        from cps.kobo import sync_shelves
+        from cps.shelf import set_tag_shelf_kobo_sync
+
+        self.enable(self.admin_id)
+        self.refresh()
+        user = ub.session.get(ub.User, self.admin_id)
+        shelves = ub.session.query(ub.Shelf).filter_by(user_id=user.id).all()
+        individually_enabled = next(shelf for shelf in shelves if shelf.name == "Fiction")
+        set_tag_shelf_kobo_sync(individually_enabled, True)
+        token = SyncToken()
+
+        def collections(selected_only=False):
+            result = []
+            sync_shelves(token, result, selected_only)
+            return {kind: {item[kind]["Tag"]["Id"] for item in result if kind in item}
+                    for kind in ("NewTag", "ChangedTag", "DeletedTag")}
+
+        with app.test_request_context(), patch("cps.kobo.current_user", user), patch("cps.shelf.current_user", user), \
+                patch("cps.db.current_user", user):
+            self.assertEqual(collections()["NewTag"], {individually_enabled.uuid})
+            bulk_ids = {shelf.uuid for shelf in shelves if not shelf.kobo_sync}
+            user.kobo_export_tag_shelves = True
+            ub.session.commit()
+            self.assertEqual(collections()["NewTag"], bulk_ids)
+            self.assertEqual(collections(), {"NewTag": set(), "ChangedTag": set(), "DeletedTag": set()})
+            self.assertEqual(collections(selected_only=True)["DeletedTag"], bulk_ids)
+            self.assertEqual(collections()["NewTag"], bulk_ids)
+
+            user.kobo_export_tag_shelves = False
+            ub.session.commit()
+            self.assertEqual(collections()["DeletedTag"], bulk_ids)
+            self.assertTrue(individually_enabled.kobo_sync)
+            self.assertTrue(all(not shelf.kobo_sync for shelf in shelves if shelf.uuid in bulk_ids))
+
+    def test_disappearing_bulk_exported_shelf_is_removed_from_kobo(self):
+        from cps.kobo import sync_shelves
+
+        self.enable(self.admin_id)
+        self.refresh()
+        user = ub.session.get(ub.User, self.admin_id)
+        user.kobo_export_tag_shelves = True
+        ub.session.commit()
+        shelf = ub.session.query(ub.Shelf).filter_by(user_id=user.id, calibre_tag_id=2).one()
+        shelf_uuid = shelf.uuid
+        token = SyncToken()
+        with app.test_request_context(), patch("cps.kobo.current_user", user), patch("cps.shelf.current_user", user), \
+                patch("cps.db.current_user", user):
+            sync_shelves(token, [])
+            self.assertFalse(shelf.kobo_sync)
+            self.assertIsNotNone(shelf.calibre_tag_kobo_added)
+
+            with closing(sqlite3.connect(self.library)) as library, library:
+                library.execute("DELETE FROM books_tags_link WHERE tag=2")
+            self.refresh()
+            result = []
+            sync_shelves(token, result)
+            self.assertEqual(result[0]["DeletedTag"]["Tag"]["Id"], shelf_uuid)
