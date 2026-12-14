@@ -225,6 +225,7 @@ def HandleSyncRequest():
     books = changed_entries.limit(sync_item_limit)
     log.debug("Total Books to Sync: {}".format(len(changed_entries.all())))
     log.debug("Max Batch Size to Sync: {}".format(sync_item_limit))
+    subtitle_column = get_subtitle_column()
     for book in books:
         formats = [data.format for data in book.Books.data]
         if not config.config_kobo_kepub_on_demand and config.config_kepubifypath \
@@ -234,7 +235,7 @@ def HandleSyncRequest():
         kobo_reading_state = get_or_create_reading_state(book.Books.id)
         entitlement = {
             "BookEntitlement": create_book_entitlement(book.Books, archived=(book.is_archived==True)),
-            "BookMetadata": get_metadata(book.Books),
+            "BookMetadata": get_metadata(book.Books, subtitle_column),
         }
 
         if kobo_reading_state.last_modified > sync_token.reading_state_last_modified:
@@ -360,7 +361,7 @@ def HandleMetadataRequest(book_uuid):
         log.info("Book %s not found in database", book_uuid)
         return redirect_or_proxy_request()
 
-    metadata = get_metadata(book)
+    metadata = get_metadata(book, get_subtitle_column())
     response = make_response(json.dumps([metadata], ensure_ascii=False))
     response.headers["Content-Type"] = "application/json; charset=utf-8"
     return response
@@ -467,7 +468,20 @@ def get_on_demand_kepub_source(book):
     return None
 
 
-def get_metadata(book):
+def get_subtitle_column():
+    label = (config.config_kobo_subtitle_column or "").strip().removeprefix("#").lower()
+    if not label:
+        return None
+    column_id = calibre_db.session.query(db.CustomColumns.id).filter(
+        db.CustomColumns.label == label,
+        db.CustomColumns.mark_for_delete.is_(False),
+        db.CustomColumns.is_multiple.is_(False),
+        db.CustomColumns.datatype.in_(("text", "enumeration", "int", "float")),
+    ).scalar()
+    return f"custom_column_{column_id}" if column_id is not None else None
+
+
+def get_metadata(book, subtitle_column=None):
     download_urls = []
     kepub = [data for data in book.data if data.format == 'KEPUB']
     source = get_on_demand_kepub_source(book) if not kepub else None
@@ -528,6 +542,12 @@ def get_metadata(book):
         "WorkId": book_uuid,
     }
     metadata.update(get_author(book))
+
+    values = getattr(book, subtitle_column, ()) if subtitle_column else ()
+    if values and values[0].value is not None:
+        subtitle = str(values[0].value).strip()
+        if subtitle:
+            metadata["Subtitle"] = subtitle
 
     if get_series(book):
         name = get_series(book)
