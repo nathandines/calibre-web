@@ -86,7 +86,7 @@ def update_on_sync_shelfs(user_id):
 
     # Search all shelf which are currently not synced
     shelves_to_archive = ub.session.query(ub.Shelf).filter(ub.Shelf.user_id == user_id).filter(
-        ub.Shelf.kobo_sync == 0).all()
+        ub.Shelf.kobo_sync == 0, ub.Shelf.calibre_tag_id.is_(None)).all()
     for a in shelves_to_archive:
         ub.session.add(ub.ShelfArchive(uuid=a.uuid, user_id=user_id))
         ub.session_commit()

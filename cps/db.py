@@ -21,6 +21,7 @@ import os
 import re
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import quote
 import unidecode
 # from weakref import WeakSet
@@ -45,7 +46,7 @@ from sqlalchemy.ext.associationproxy import association_proxy
 from .cw_login import current_user
 from flask_babel import gettext as _
 from flask_babel import get_locale
-from flask import flash, g, Flask
+from flask import flash, g, Flask, has_request_context
 
 from . import logger, ub, isoLanguages
 from .pagination import Pagination
@@ -678,11 +679,11 @@ class CalibreDB:
         cls.app_db_path = app_db_path
 
 
-    def connect(self):
-        return self.setup_db(self.config_calibre_dir, self.app_db_path)
+    def connect(self, read_only=False):
+        return self.setup_db(self.config_calibre_dir, self.app_db_path, read_only=read_only)
 
     @classmethod
-    def setup_db(cls, config_calibre_dir, app_db_path):
+    def setup_db(cls, config_calibre_dir, app_db_path, read_only=False):
 
         if not config_calibre_dir:
             cls.config.invalidate()
@@ -693,15 +694,17 @@ class CalibreDB:
             cls.config.invalidate()
             return None
 
+        if read_only:
+            dbpath = Path(dbpath).resolve().as_uri() + "?mode=ro"
         try:
             engine = create_engine('sqlite://',
                                        echo=False,
                                        isolation_level="SERIALIZABLE",
-                                       connect_args={'check_same_thread': False},
+                                       connect_args={'check_same_thread': False, 'uri': read_only},
                                        poolclass=StaticPool)
             with engine.begin() as connection:
                 connection.execute(text('PRAGMA cache_size = 10000;'))
-                connection.execute(text("attach database '{}' as calibre;".format(dbpath.replace("'", "''"))))
+                connection.execute(text("attach database :path as calibre"), {"path": dbpath})
                 connection.execute(text("attach database '{}' as app_settings;".format(app_db_path.replace("'", "''"))))
 
             conn = engine.connect()
@@ -772,10 +775,11 @@ class CalibreDB:
             log.error("Database error: {}".format(e))
 
     # Language and content filters for displaying in the UI
-    def common_filters(self, allow_show_archived=False, return_all_languages=False):
+    def common_filters(self, allow_show_archived=False, return_all_languages=False, user=None):
+        user = current_user if user is None else user
         if not allow_show_archived:
             archived_books = (ub.session.query(ub.ArchivedBook)
-                              .filter(ub.ArchivedBook.user_id==int(current_user.id))
+                              .filter(ub.ArchivedBook.user_id==int(user.id))
                               .filter(ub.ArchivedBook.is_archived==True)
                               .all())
             archived_book_ids = [archived_book.book_id for archived_book in archived_books]
@@ -783,21 +787,21 @@ class CalibreDB:
         else:
             archived_filter = true()
 
-        if current_user.filter_language() == "all" or return_all_languages:
+        if user.filter_language() == "all" or return_all_languages:
             lang_filter = true()
         else:
-            lang_filter = Books.languages.any(Languages.lang_code == current_user.filter_language())
-        negtags_list = current_user.list_denied_tags()
-        postags_list = current_user.list_allowed_tags()
+            lang_filter = Books.languages.any(Languages.lang_code == user.filter_language())
+        negtags_list = user.list_denied_tags()
+        postags_list = user.list_allowed_tags()
         neg_content_tags_filter = false() if negtags_list == [''] else Books.tags.any(Tags.name.in_(negtags_list))
         pos_content_tags_filter = true() if postags_list == [''] else Books.tags.any(Tags.name.in_(postags_list))
         if self.config.config_restricted_column:
             try:
-                pos_cc_list = current_user.allowed_column_value.split(',')
+                pos_cc_list = user.allowed_column_value.split(',')
                 pos_content_cc_filter = true() if pos_cc_list == [''] else \
                     getattr(Books, 'custom_column_' + str(self.config.config_restricted_column)). \
                     any(cc_classes[self.config.config_restricted_column].value.in_(pos_cc_list))
-                neg_cc_list = current_user.denied_column_value.split(',')
+                neg_cc_list = user.denied_column_value.split(',')
                 neg_content_cc_filter = false() if neg_cc_list == [''] else \
                     getattr(Books, 'custom_column_' + str(self.config.config_restricted_column)). \
                     any(cc_classes[self.config.config_restricted_column].value.in_(neg_cc_list))
@@ -806,9 +810,10 @@ class CalibreDB:
                 neg_content_cc_filter = true()
                 log.error("Custom Column No.{} does not exist in calibre database".format(
                     self.config.config_restricted_column))
-                flash(_("Custom Column No.%(column)d does not exist in calibre database",
-                        column=self.config.config_restricted_column),
-                      category="error")
+                if has_request_context():
+                    flash(_("Custom Column No.%(column)d does not exist in calibre database",
+                            column=self.config.config_restricted_column),
+                          category="error")
 
         else:
             pos_content_cc_filter = true()

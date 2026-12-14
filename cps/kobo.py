@@ -562,6 +562,8 @@ def HandleTagUpdate(tag_id):
         else:
             abort(404, description="Collection isn't known to CalibreWeb")
 
+    if shelf.is_tag_shelf:
+        abort(403, description="This collection is generated from a Calibre tag")
     if request.method == "DELETE":
         if not shelf_lib.delete_shelf_helper(shelf):
             abort(401, description="Error deleting Shelf")
@@ -696,12 +698,13 @@ def sync_shelves(sync_token, sync_results, only_kobo_shelves=False):
         ub.session.delete(shelf)
         ub.session_commit()
 
-    extra_filters = []
+    extra_filters = [or_(ub.Shelf.calibre_tag_id.is_(None), ub.Shelf.kobo_sync)]
     if only_kobo_shelves:
         for shelf in ub.session.query(ub.Shelf).filter(
             ub.Shelf.last_modified > sync_token.tags_last_modified,
             ub.Shelf.created <= sync_token.tags_last_modified,
             ub.Shelf.user_id == current_user.id,
+            ub.Shelf.calibre_tag_id.is_(None),
             ub.Shelf.kobo_sync == False
         ):
             new_tags_last_modified = max(shelf.last_modified, new_tags_last_modified)
@@ -734,7 +737,7 @@ def sync_shelves(sync_token, sync_results, only_kobo_shelves=False):
             max((item.date_added for item in shelf.books), default=shelf.last_modified)
         )
 
-        if shelf.created > sync_token.tags_last_modified:
+        if (shelf.calibre_tag_kobo_added or shelf.created) > sync_token.tags_last_modified:
             sync_results.append({
                 "NewTag": tag
             })
@@ -749,15 +752,16 @@ def sync_shelves(sync_token, sync_results, only_kobo_shelves=False):
 # Creates a Kobo "Tag" object from an ub.Shelf object
 def create_kobo_tag(shelf):
     tag = {
-        "Created": convert_to_kobo_timestamp_string(shelf.created),
+        "Created": convert_to_kobo_timestamp_string(shelf.calibre_tag_kobo_added or shelf.created),
         "Id": shelf.uuid,
         "Items": [],
         "LastModified": convert_to_kobo_timestamp_string(shelf.last_modified),
         "Name": shelf.name,
         "Type": "UserTag"
     }
+    get_book = calibre_db.get_filtered_book if shelf.is_tag_shelf else calibre_db.get_book
     for book_shelf in shelf.books:
-        book = calibre_db.get_book(book_shelf.book_id)
+        book = get_book(book_shelf.book_id)
         if not book:
             log.info("Book (id: %s) in BookShelf (id: %s) not found in book database",  book_shelf.book_id, shelf.id)
             continue

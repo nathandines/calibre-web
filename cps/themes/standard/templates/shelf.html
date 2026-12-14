@@ -3,6 +3,9 @@
 {% block body %}
 <div class="discover">
   <h2>{{title}}</h2>
+  {% if shelf.is_tag_shelf %}
+  <p>{{ _('Managed by a Calibre tag') }}</p>
+  {% endif %}
       <!--form  method="post"--->
   {% if current_user.role_download() or (current_user.is_authenticated and ((current_user.role_edit_shelfs() and shelf.is_public ) or not shelf.is_public)) %}
   <div class="shelf-actions row row-cols-1 row-cols-md-2 row-cols-lg-3 gy-2 mt-2">
@@ -12,9 +15,11 @@
     </div>
     {% endif %}
     {% if current_user.is_authenticated and ((current_user.role_edit_shelfs() and shelf.is_public ) or not shelf.is_public) %}
+    {% if not shelf.is_tag_shelf %}
     <div class="col">
       <div class="btn btn-danger d-flex align-items-center justify-content-center w-100" data-action="{{url_for('shelf.delete_shelf', shelf_id=shelf.id)}}" id="delete_shelf" data-value="{{ shelf.id }}">{{ _('Delete this Shelf') }}</div>
     </div>
+    {% endif %}
     <div class="col">
       <a id="edit_shelf" href="{{ url_for('shelf.edit_shelf', shelf_id=shelf.id) }}" class="btn btn-primary w-100">{{ _('Edit Shelf Properties') }} </a>
     </div>
@@ -26,8 +31,10 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       </form>
       {% if entries.__len__() %}
+      {% if not shelf.is_tag_shelf %}
       <a id="order_shelf" href="{{ url_for('shelf.order_shelf', shelf_id=shelf.id) }}" class="btn btn-primary">{{ _('Arrange books manually') }} </a>
       <button id="toggle_order_shelf" data-alt-text="{% if status == "on" %}{{_('Disable Change order')}}{% else %}{{_('Enable Change order')}}{% endif %}" data-view="shelf" class="btn btn-primary{% if status == 'on' %} dummy">{{ _('Enable Change order') }}{% else%}">{{ _('Disable Change order') }}{% endif %}</button>
+      {% endif %}
         <div class="filterheader d-none d-md-block">
           <a data-bs-toggle="tooltip" title="{{_('Sort according to book date, newest first')}}" id="new" class="btn btn-primary {% if order == "new" %} active{% endif %}{% if status == "on" %} disabled{% endif %}" href="{{url_for('shelf.show_shelf', shelf_id=shelf.id, sort_param='new')}}"><span class="bi bi-book"></span> <span class="bi bi-calendar3"></span><span class="bi bi-sort-down"></span></a>
           <a data-bs-toggle="tooltip" title="{{_('Sort according to book date, oldest first')}}" id="old" class="btn btn-primary {% if order == 'old' %} active{% endif %}{% if status == 'on' %} disabled{% endif %}" href="{{url_for('shelf.show_shelf', shelf_id=shelf.id, sort_param='old')}}"><span class="bi bi-book"></span> <span class="bi bi-calendar3"></span><span class="bi bi-sort-up"></span></a>

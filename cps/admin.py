@@ -55,6 +55,7 @@ from .binary_helper import resolve_binary_path, SUPPORTED_KEPUBIFY_BINARIES, SUP
 from .render_template import render_title_template, get_sidebar_config
 from .reverse_proxy_auth import is_valid_header_name
 from .services.worker import WorkerThread
+from .tasks.tag_shelves import queue_tag_shelf_refresh
 from .usermanagement import user_login_required
 from .cw_babel import get_available_translations, get_available_locale, get_user_locale_language
 from . import debug_info
@@ -163,6 +164,7 @@ def shutdown():
     if task == 2:
         log.warning("reconnecting to calibre database")
         calibre_db.reconnect_db(config, ub.app_DB_path)
+        queue_tag_shelf_refresh()
         show_text['text'] = _('Success! Database Reconnected')
         return json.dumps(show_text)
 
@@ -187,6 +189,7 @@ def queue_metadata_backup():
 def reconnect():
     if cli_param.reconnect_enable:
         calibre_db.reconnect_db(config, ub.app_DB_path)
+        queue_tag_shelf_refresh(from_public_reconnect=True)
         return json.dumps({})
     else:
         log.debug("'/reconnect' was accessed but is not enabled")
