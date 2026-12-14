@@ -683,6 +683,8 @@ def HandleTagRemoveItem(tag_id):
 # Add new, changed, or deleted shelves to the sync_results.
 # Note: Public shelves that aren't owned by the user aren't supported.
 def sync_shelves(sync_token, sync_results, only_kobo_shelves=False):
+    include_tag_shelves = current_user.kobo_export_tag_shelves and not only_kobo_shelves
+    update_tag_shelf_exports(include_tag_shelves)
     new_tags_last_modified = sync_token.tags_last_modified
     # transmit all archived shelves independent of last sync (why should this matter?)
     for shelf in ub.session.query(ub.ShelfArchive).filter(ub.ShelfArchive.user_id == current_user.id):
@@ -696,9 +698,8 @@ def sync_shelves(sync_token, sync_results, only_kobo_shelves=False):
             }
         })
         ub.session.delete(shelf)
-        ub.session_commit()
 
-    extra_filters = [or_(ub.Shelf.calibre_tag_id.is_(None), ub.Shelf.kobo_sync)]
+    extra_filters = []
     if only_kobo_shelves:
         for shelf in ub.session.query(ub.Shelf).filter(
             ub.Shelf.last_modified > sync_token.tags_last_modified,
@@ -717,6 +718,8 @@ def sync_shelves(sync_token, sync_results, only_kobo_shelves=False):
                 }
             })
         extra_filters.append(ub.Shelf.kobo_sync)
+    elif not include_tag_shelves:
+        extra_filters.append(or_(ub.Shelf.calibre_tag_id.is_(None), ub.Shelf.kobo_sync))
 
     shelflist = ub.session.query(ub.Shelf).outerjoin(ub.BookShelf).filter(
         or_(ub.Shelf.last_modified > sync_token.tags_last_modified,
@@ -749,6 +752,24 @@ def sync_shelves(sync_token, sync_results, only_kobo_shelves=False):
     ub.session_commit()
 
 
+def update_tag_shelf_exports(include_tag_shelves):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    shelves = ub.session.query(ub.Shelf).filter(
+        ub.Shelf.user_id == current_user.id, ub.Shelf.calibre_tag_id.isnot(None)
+    )
+    for shelf in shelves:
+        should_export = bool(include_tag_shelves or shelf.kobo_sync)
+        was_exported = shelf.calibre_tag_kobo_added is not None
+        if should_export == was_exported:
+            continue
+        # A newly exported shelf must be sent as NewTag, even if it was
+        # created before the current sync cursor.
+        shelf.calibre_tag_kobo_added = now if should_export else None
+        shelf.last_modified = now
+        if not should_export:
+            ub.session.add(ub.ShelfArchive(user_id=shelf.user_id, uuid=shelf.uuid, last_modified=now))
+
+
 # Creates a Kobo "Tag" object from an ub.Shelf object
 def create_kobo_tag(shelf):
     tag = {
@@ -759,9 +780,16 @@ def create_kobo_tag(shelf):
         "Name": shelf.name,
         "Type": "UserTag"
     }
-    get_book = calibre_db.get_filtered_book if shelf.is_tag_shelf else calibre_db.get_book
+    if shelf.is_tag_shelf:
+        books = (calibre_db.session.query(db.Books.uuid)
+                 .join(ub.BookShelf, ub.BookShelf.book_id == db.Books.id)
+                 .filter(ub.BookShelf.shelf == shelf.id, calibre_db.common_filters())
+                 .order_by(ub.BookShelf.order))
+        tag["Items"] = [{"RevisionId": book_uuid, "Type": "ProductRevisionTagItem"} for (book_uuid,) in books]
+        return {"Tag": tag}
+
     for book_shelf in shelf.books:
-        book = get_book(book_shelf.book_id)
+        book = calibre_db.get_book(book_shelf.book_id)
         if not book:
             log.info("Book (id: %s) in BookShelf (id: %s) not found in book database",  book_shelf.book_id, shelf.id)
             continue

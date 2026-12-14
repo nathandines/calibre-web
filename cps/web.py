@@ -1577,6 +1577,8 @@ def change_profile(kobo_support, local_oauth_check, oauth_status, translations, 
         current_user.default_language = to_save.get("default_language", "all")
         current_user.locale = to_save.get("locale", "en")
         current_user.mirror_calibre_tags = to_save.get("mirror_calibre_tags") == "on"
+        if kobo_support:
+            current_user.kobo_export_tag_shelves = to_save.get("kobo_export_tag_shelves") == "on"
         old_state = current_user.kobo_only_shelves_sync
         # 1 -> 0: nothing has to be done
         # 0 -> 1: all synced books have to be added to archived books, + currently synced shelves which

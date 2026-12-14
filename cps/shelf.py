@@ -433,15 +433,7 @@ def create_edit_shelf(shelf, page_title, page, shelf_id=False):
 def set_tag_shelf_kobo_sync(shelf, enabled):
     if shelf.kobo_sync == enabled:
         return
-    now = datetime.now(timezone.utc)
     shelf.kobo_sync = enabled
-    shelf.last_modified = now
-    if enabled:
-        shelf.calibre_tag_kobo_added = now
-        ub.session.query(ub.ShelfArchive).filter_by(user_id=shelf.user_id, uuid=shelf.uuid).delete()
-    else:
-        shelf.calibre_tag_kobo_added = None
-        ub.session.add(ub.ShelfArchive(user_id=shelf.user_id, uuid=shelf.uuid))
     ub.session_commit()
 
 
